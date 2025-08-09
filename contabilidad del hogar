@@ -1,0 +1,537 @@
+import React, { useState, useEffect } from 'react';
+
+// Importar la librería de gráficos de Recharts
+import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
+
+// Componente principal de la aplicación de contabilidad del hogar
+const App = () => {
+    // Estado donde se guardarán las transacciones
+    const [transactions, setTransactions] = useState([]);
+    
+    // Estado donde se guardarán los saldos iniciales de cada categoría
+    const [initialBalances, setInitialBalances] = useState({
+        Banco: 1000,
+        Alimentacion: 200,
+        Ocio: 100,
+        Otros: 50,
+        Hucha: 0
+    });
+
+    // Estado donde se guardarán los saldos actuales calculados
+    const [balances, setBalances] = useState({ ...initialBalances });
+
+    // Estado para la entrada del formulario de nueva transacción
+    const [newTransaction, setNewTransaction] = useState({
+        date: new Date().toISOString().slice(0, 10), // Predeterminado a la fecha de hoy
+        type: '',
+        subType: '',
+        concept: '',
+        amount: ''
+    });
+    
+    // Estado para manejar el modal de retiro para distribuir efectivo
+    const [showWithdrawalModal, setShowWithdrawalModal] = useState(false);
+    const [withdrawalAmounts, setWithdrawalAmounts] = useState({
+        Alimentacion: 0,
+        Ocio: 0,
+        Otros: 0,
+        Hucha: 0
+    });
+
+    // Estado para presupuestos mensuales
+    const [monthlyBudgets, setMonthlyBudgets] = useState({
+        Alimentacion: 300,
+        Ocio: 150,
+        Otros: 100,
+    });
+    
+    const [expenses, setExpenses] = useState({
+        Alimentacion: 0,
+        Ocio: 0,
+        Otros: 0
+    });
+
+    // Estado para alternar entre diferentes vistas (Instrucciones, Movimientos, Resumen)
+    const [view, setView] = useState('movimientos');
+
+    // Definir los tipos de transacciones disponibles y sus subtipos
+    const transactionTypes = [
+        'INGRESO',
+        'RETIRADA DE EFECTIVO BANCO',
+        'RECIBO',
+        'TELPARK',
+        'SUPERMERCADO',
+        'GASOLINA',
+        'GRANDES ALMACENES',
+        'BIZUM',
+        'GASTO' // Una categoría de gasto general
+    ];
+
+    const bizumSubTypes = ['Recibido', 'Enviado'];
+
+    // useEffect hook para recalcular saldos y gastos cuando las transacciones o los saldos iniciales cambian
+    useEffect(() => {
+        const newBalances = { ...initialBalances };
+        const newExpenses = { Alimentacion: 0, Ocio: 0, Otros: 0 };
+        
+        // Recorre todas las transacciones para actualizar los saldos y hacer seguimiento de los gastos
+        transactions.forEach(tx => {
+            const amount = parseFloat(tx.amount);
+            if (isNaN(amount)) return;
+
+            switch (tx.type) {
+                case 'INGRESO':
+                    // Ingreso directo al banco
+                    newBalances.Banco += amount;
+                    break;
+                case 'RETIRADA DE EFECTIVO BANCO':
+                    // Retiro del banco
+                    newBalances.Banco -= amount;
+                    break;
+                case 'RECIBO':
+                case 'TELPARK':
+                case 'SUPERMERCADO':
+                case 'GRANDES ALMACENES':
+                case 'GASOLINA':
+                case 'GASTO':
+                    // Gastos del banco
+                    newBalances.Banco -= amount;
+                    // Categorizarlos como 'Otros' para el presupuesto
+                    newExpenses.Otros += amount;
+                    break;
+                case 'BIZUM':
+                    // Transacciones de Bizum
+                    if (tx.subType === 'Recibido') {
+                        newBalances.Banco += amount;
+                    } else if (tx.subType === 'Enviado') {
+                        newBalances.Banco -= amount;
+                    }
+                    break;
+                default:
+                    // Este caso gestiona las transferencias internas de una retirada
+                    if (newBalances.hasOwnProperty(tx.type)) {
+                        newBalances[tx.type] += amount;
+                        // Realizar seguimiento de gastos para el presupuesto
+                        if (tx.type !== 'Hucha') {
+                             newExpenses[tx.type] += amount;
+                        }
+                    }
+                    break;
+            }
+        });
+        setBalances(newBalances);
+        setExpenses(newExpenses);
+    }, [transactions, initialBalances]);
+
+    // Manejar cambios en la entrada del formulario
+    const handleChange = (e) => {
+        const { name, value } = e.target;
+        setNewTransaction(prev => ({ ...prev, [name]: value }));
+        
+        if (name === 'type' && value === 'RETIRADA DE EFECTIVO BANCO') {
+            setShowWithdrawalModal(true);
+            setNewTransaction(prev => ({ ...prev, amount: '' })); // Restablecer monto para el formulario
+        }
+    };
+    
+    // Manejar cambios en el modal de distribución de retiros
+    const handleWithdrawalAmountChange = (e) => {
+        const { name, value } = e.target;
+        setWithdrawalAmounts(prev => ({ ...prev, [name]: parseFloat(value) || 0 }));
+    };
+
+    // Manejar envío de nueva transacción
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        // Verificar si todos los campos necesarios están completos con mensajes más descriptivos
+        if (!newTransaction.date) { alert('Falta la fecha de la transacción.'); return; }
+        if (!newTransaction.type) { alert('Falta el tipo de transacción.'); return; }
+        if (!newTransaction.concept) { alert('Falta el concepto de la transacción.'); return; }
+        if (!newTransaction.amount) { alert('Falta el monto de la transacción.'); return; }
+
+        // Agregar la nueva transacción a la lista
+        setTransactions(prev => [...prev, { ...newTransaction }]);
+        // Restablecer el formulario
+        setNewTransaction({
+            date: new Date().toISOString().slice(0, 10),
+            type: '',
+            subType: '',
+            concept: '',
+            amount: ''
+        });
+    };
+    
+    // Manejar el envío del modal de retiro
+    const handleWithdrawalSubmit = () => {
+        const totalWithdrawal = Object.values(withdrawalAmounts).reduce((sum, val) => sum + val, 0);
+
+        // Validar que el monto total de la retirada sea positivo
+        if (totalWithdrawal <= 0) {
+            alert('El monto total de la retirada debe ser mayor que cero.');
+            return;
+        }
+
+        // Primero, agregar la transacción de retiro bancario
+        setTransactions(prev => [...prev, {
+            date: newTransaction.date,
+            type: 'RETIRADA DE EFECTIVO BANCO',
+            subType: '',
+            concept: newTransaction.concept,
+            amount: totalWithdrawal
+        }]);
+        
+        // Luego, agregar el ingreso para cada categoría
+        Object.keys(withdrawalAmounts).forEach(cat => {
+            if (withdrawalAmounts[cat] > 0) {
+                setTransactions(prev => [...prev, {
+                    date: newTransaction.date,
+                    type: cat, // La categoría en sí es el tipo de transacción
+                    subType: '',
+                    concept: `Asignación de efectivo a ${cat}`,
+                    amount: withdrawalAmounts[cat]
+                }]);
+            }
+        });
+        
+        // Reiniciar el estado modal y del formulario
+        setShowWithdrawalModal(false);
+        setWithdrawalAmounts({
+            Alimentacion: 0,
+            Ocio: 0,
+            Otros: 0,
+            Hucha: 0
+        });
+        setNewTransaction({
+            date: new Date().toISOString().slice(0, 10),
+            type: '',
+            subType: '',
+            concept: '',
+            amount: ''
+        });
+    };
+    
+    // Función para calcular la distribución de gastos para el gráfico circular
+    const getExpenseDistribution = () => {
+      let totalExpenses = expenses.Alimentacion + expenses.Ocio + expenses.Otros;
+      
+      const distribution = {};
+      for (const cat in expenses) {
+          distribution[cat] = totalExpenses > 0 ? (expenses[cat] / totalExpenses) * 100 : 0;
+      }
+      return distribution;
+    };
+
+    const expenseDistribution = getExpenseDistribution();
+    
+    // Datos para el gráfico circular
+    const pieData = Object.keys(expenseDistribution).map(cat => ({
+        name: cat,
+        value: expenses[cat]
+    }));
+
+    const COLORS = ['#8884d8', '#82ca9d', '#ffc658'];
+
+    return (
+        <div className="min-h-screen bg-gray-100 p-4 font-sans text-gray-800">
+            <div className="max-w-4xl mx-auto bg-white shadow-xl rounded-2xl p-6">
+                <header className="mb-6">
+                    <h1 className="text-3xl font-bold text-center text-indigo-600 mb-2">Contabilidad Doméstica</h1>
+                    <p className="text-center text-gray-600">Gestión de Finanzas para Parejas</p>
+                </header>
+
+                {/* Pestañas de navegación */}
+                <div className="flex justify-center mb-6 border-b border-gray-200">
+                    <button
+                        onClick={() => setView('instrucciones')}
+                        className={`py-2 px-4 rounded-t-lg transition-colors duration-200 ${view === 'instrucciones' ? 'bg-indigo-500 text-white font-semibold' : 'bg-transparent text-gray-600 hover:bg-gray-200'}`}
+                    >
+                        Instrucciones
+                    </button>
+                    <button
+                        onClick={() => setView('movimientos')}
+                        className={`py-2 px-4 rounded-t-lg transition-colors duration-200 ${view === 'movimientos' ? 'bg-indigo-500 text-white font-semibold' : 'bg-transparent text-gray-600 hover:bg-gray-200'}`}
+                    >
+                        Movimientos
+                    </button>
+                    <button
+                        onClick={() => setView('resumen')}
+                        className={`py-2 px-4 rounded-t-lg transition-colors duration-200 ${view === 'resumen' ? 'bg-indigo-500 text-white font-semibold' : 'bg-transparent text-gray-600 hover:bg-gray-200'}`}
+                    >
+                        Resumen y Saldos
+                    </button>
+                </div>
+                
+                {/* Representación condicional de vistas */}
+                {view === 'instrucciones' && (
+                    <div className="p-6 bg-indigo-50 rounded-xl">
+                        <h2 className="text-2xl font-bold text-indigo-800 mb-4">Hoja de Instrucciones</h2>
+                        <ol className="list-decimal pl-5 space-y-4 text-gray-700">
+                            <li>**Saldos Iniciales**: Introduce los saldos de cada cuenta en la sección "Saldos Iniciales" de la pestaña "Resumen y Saldos". También puedes establecer un presupuesto mensual para las categorías principales.</li>
+                            <li>**Registro de movimientos**: Todos los movimientos se registran en la pestaña "Movimientos". Completa las columnas `Fecha`, `Tipo de Transacción`, `Concepto` y `Monto (€)`. La fecha de hoy se rellena automáticamente.</li>
+                            <li>**Gestión de `Retirada de efectivo`**: Al seleccionar esta opción, se abrirá una ventana para que distribuyas el dinero. La aplicación registrará todos los movimientos automáticamente.</li>
+                            <li>**Revisión de saldos**: La pestaña "Resumen y Saldos" te muestra los saldos actualizados, el estado de tu presupuesto y un gráfico de tus gastos.</li>
+                            <li>**Tipos de Transacción**: Utiliza el menú desplegable. Si seleccionas "BIZUM", aparecerá un segundo menú para elegir si es `Recibido` o `Enviado`.</li>
+                        </ol>
+                    </div>
+                )}
+                
+                {view === 'movimientos' && (
+                    <>
+                        {/* Formulario de transacción */}
+                        <form onSubmit={handleSubmit} className="mb-8 p-6 bg-gray-50 rounded-xl shadow-inner">
+                            <h2 className="text-2xl font-bold text-indigo-800 mb-4">Nuevo Movimiento</h2>
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+                                <input
+                                    type="date"
+                                    name="date"
+                                    value={newTransaction.date}
+                                    onChange={handleChange}
+                                    className="p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    required
+                                />
+                                <select
+                                    name="type"
+                                    value={newTransaction.type}
+                                    onChange={handleChange}
+                                    className="p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    required
+                                >
+                                    <option value="">Tipo de Transacción</option>
+                                    {transactionTypes.map(type => (
+                                        <option key={type} value={type}>{type}</option>
+                                    ))}
+                                </select>
+                                {newTransaction.type === 'BIZUM' && (
+                                    <select
+                                        name="subType"
+                                        value={newTransaction.subType}
+                                        onChange={handleChange}
+                                        className="p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                        required
+                                    >
+                                        <option value="">Sub-tipo</option>
+                                        {bizumSubTypes.map(subType => (
+                                            <option key={subType} value={subType}>{subType}</option>
+                                        ))}
+                                    </select>
+                                )}
+                                <input
+                                    type="text"
+                                    name="concept"
+                                    placeholder="Concepto"
+                                    value={newTransaction.concept}
+                                    onChange={handleChange}
+                                    className="p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 col-span-1 lg:col-span-1"
+                                    required
+                                />
+                                <input
+                                    type="number"
+                                    name="amount"
+                                    placeholder="Monto (€)"
+                                    value={newTransaction.amount}
+                                    onChange={handleChange}
+                                    className="p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    required
+                                />
+                            </div>
+                            <div className="flex justify-end mt-4">
+                                <button
+                                    type="submit"
+                                    className="bg-indigo-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-indigo-700 transition-colors duration-200 shadow-md"
+                                >
+                                    Añadir Movimiento
+                                </button>
+                            </div>
+                        </form>
+
+                        {/* Tabla de transacciones */}
+                        <div className="overflow-x-auto bg-white rounded-xl shadow-md">
+                            <table className="w-full text-left table-auto">
+                                <thead className="bg-indigo-100 text-indigo-800">
+                                    <tr>
+                                        <th className="px-4 py-3">Fecha</th>
+                                        <th className="px-4 py-3">Tipo de Transacción</th>
+                                        <th className="px-4 py-3">Sub-tipo</th>
+                                        <th className="px-4 py-3">Concepto</th>
+                                        <th className="px-4 py-3">Monto (€)</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {transactions.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="5" className="text-center py-4 text-gray-500">
+                                                No hay movimientos registrados.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        transactions.map((tx, index) => (
+                                            <tr key={index} className="border-b border-gray-200 last:border-b-0 hover:bg-gray-50">
+                                                <td className="px-4 py-3">{tx.date}</td>
+                                                <td className="px-4 py-3">{tx.type}</td>
+                                                <td className="px-4 py-3">{tx.subType}</td>
+                                                <td className="px-4 py-3">{tx.concept}</td>
+                                                <td className="px-4 py-3 font-semibold">{tx.amount} €</td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </>
+                )}
+
+                {view === 'resumen' && (
+                    <div className="space-y-8">
+                        {/* Sección de saldos */}
+                        <div className="p-6 bg-indigo-50 rounded-xl shadow-inner">
+                            <h2 className="text-2xl font-bold text-indigo-800 mb-4">Saldos</h2>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div className="space-y-2">
+                                    <h3 className="text-lg font-semibold text-gray-700">Saldos Iniciales</h3>
+                                    {Object.keys(initialBalances).map(key => (
+                                        <div key={key} className="flex items-center space-x-2">
+                                            <label className="w-32 text-gray-600">{key}:</label>
+                                            <input
+                                                type="number"
+                                                value={initialBalances[key]}
+                                                onChange={(e) => setInitialBalances({ ...initialBalances, [key]: parseFloat(e.target.value) || 0 })}
+                                                className="w-40 p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                            />
+                                        </div>
+                                    ))}
+                                </div>
+                                <div className="space-y-2">
+                                    <h3 className="text-lg font-semibold text-gray-700">Saldos Actuales</h3>
+                                    {Object.keys(balances).map(key => (
+                                        <div key={key} className="flex justify-between items-center bg-white p-3 rounded-lg shadow">
+                                            <span className="font-bold text-indigo-700">{key}</span>
+                                            <span className={`font-semibold ${balances[key] < 0 ? 'text-red-600' : balances[key] < 50 ? 'text-yellow-600' : 'text-green-600'}`}>
+                                                {balances[key].toFixed(2)} €
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                        
+                        {/* Sección de presupuesto mensual */}
+                        <div className="p-6 bg-indigo-50 rounded-xl shadow-inner">
+                            <h2 className="text-2xl font-bold text-indigo-800 mb-4">Presupuesto Mensual</h2>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                {Object.keys(monthlyBudgets).map(key => (
+                                    <div key={key} className="bg-white p-4 rounded-lg shadow">
+                                        <h4 className="font-bold text-lg mb-2 text-indigo-700">{key}</h4>
+                                        <div className="flex items-center mb-2">
+                                            <label className="text-gray-600 mr-2">Presupuesto:</label>
+                                            <input
+                                                type="number"
+                                                value={monthlyBudgets[key]}
+                                                onChange={(e) => setMonthlyBudgets({ ...monthlyBudgets, [key]: parseFloat(e.target.value) || 0 })}
+                                                className="w-24 p-1 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                            />
+                                            <span className="ml-1 text-gray-500">€</span>
+                                        </div>
+                                        <div className="text-sm">
+                                            <p>Gastado: <span className="font-semibold">{expenses[key].toFixed(2)} €</span></p>
+                                            <p>Restante: <span className={`font-semibold ${monthlyBudgets[key] - expenses[key] < 0 ? 'text-red-600' : 'text-green-600'}`}>{(monthlyBudgets[key] - expenses[key]).toFixed(2)} €</span></p>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Gráfico de distribución de gastos */}
+                        <div className="p-6 bg-indigo-50 rounded-xl shadow-inner">
+                            <h2 className="text-2xl font-bold text-indigo-800 mb-4">Distribución de Gastos</h2>
+                            <div className="flex flex-col md:flex-row items-center justify-between">
+                                <div className="w-full md:w-1/2 h-64">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <PieChart>
+                                            <Pie
+                                                data={pieData}
+                                                dataKey="value"
+                                                nameKey="name"
+                                                cx="50%"
+                                                cy="50%"
+                                                outerRadius={80}
+                                                fill="#8884d8"
+                                                label
+                                            >
+                                                {
+                                                    pieData.map((entry, index) => (
+                                                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                                                    ))
+                                                }
+                                            </Pie>
+                                        </PieChart>
+                                    </ResponsiveContainer>
+                                </div>
+                                <div className="w-full md:w-1/2 mt-4 md:mt-0 md:ml-6 flex flex-col space-y-2">
+                                    {Object.keys(expenseDistribution).map(cat => (
+                                        <div key={cat}>
+                                            <div className="flex justify-between mb-1">
+                                                <span className="text-sm font-medium text-gray-700">{cat}</span>
+                                                <span className="text-sm font-medium text-gray-700">{expenseDistribution[cat].toFixed(1)}%</span>
+                                            </div>
+                                            <div className="w-full bg-gray-200 rounded-full h-2.5">
+                                                <div
+                                                    className="bg-indigo-600 h-2.5 rounded-full"
+                                                    style={{ width: `${expenseDistribution[cat]}%` }}
+                                                ></div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                )}
+                
+                {/* Modal de retiro */}
+                {showWithdrawalModal && (
+                    <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full flex items-center justify-center p-4">
+                        <div className="relative bg-white p-8 rounded-xl shadow-lg w-full max-w-md">
+                            <h3 className="text-xl font-bold text-indigo-800 mb-4">Distribuir Retirada de Efectivo</h3>
+                            <p className="text-gray-600 mb-4">Introduce la cantidad de dinero que quieres asignar a cada bloque.</p>
+                            <div className="space-y-4">
+                                {Object.keys(withdrawalAmounts).map(cat => (
+                                    <div key={cat} className="flex items-center space-x-2">
+                                        <label className="w-32 text-gray-600">{cat}:</label>
+                                        <input
+                                            type="number"
+                                            name={cat}
+                                            value={withdrawalAmounts[cat]}
+                                            onChange={handleWithdrawalAmountChange}
+                                            className="w-full p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                        />
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="flex justify-end mt-6 space-x-4">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setShowWithdrawalModal(false);
+                                        setNewTransaction(prev => ({...prev, type: ''}));
+                                    }}
+                                    className="bg-gray-300 text-gray-800 font-bold py-2 px-6 rounded-lg hover:bg-gray-400 transition-colors duration-200"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleWithdrawalSubmit}
+                                    className="bg-indigo-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-indigo-700 transition-colors duration-200 shadow-md"
+                                >
+                                    Confirmar Retirada
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+};
+
+export default App;
